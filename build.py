@@ -2,6 +2,7 @@ import html
 import json
 import os
 import re
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -21,12 +22,21 @@ USER_AGENT = (
 
 def api_get(params):
     query = urllib.parse.urlencode(params)
-    request = urllib.request.Request(
-        f"{API_URL}?{query}",
-        headers={"User-Agent": USER_AGENT},
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+    for attempt in range(3):
+        request = urllib.request.Request(
+            f"{API_URL}?{query}",
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.load(response)
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(2 * (attempt + 1))
 
 
 def fetch_random_page_ids(count):
@@ -68,30 +78,30 @@ def fetch_random_page_ids(count):
 
 
 def fetch_articles(page_ids):
-    data = api_get(
-        {
-            "action": "query",
-            "pageids": "|".join(str(page_id) for page_id in page_ids),
-            "prop": "extracts",
-            "explaintext": 1,
-            "exchars": MAX_ARTICLE_CHARS,
-            "format": "json",
-            "formatversion": 2,
-        }
-    )
-
-    pages = data.get("query", {}).get("pages", [])
-    by_id = {page["pageid"]: page for page in pages}
-
     articles = []
     for page_id in page_ids:
-        page = by_id.get(page_id)
-        if not page:
+        data = api_get(
+            {
+                "action": "query",
+                "pageids": str(page_id),
+                "prop": "extracts",
+                "explaintext": 1,
+                "exchars": MAX_ARTICLE_CHARS,
+                "format": "json",
+                "formatversion": 2,
+            }
+        )
+
+        pages = data.get("query", {}).get("pages", [])
+        if not pages:
             continue
+
+        page = pages[0]
+        extract = page.get("extract", "").strip()
         articles.append(
             {
                 "title": page.get("title", "Без названия"),
-                "text": page.get("extract", "")[:MAX_ARTICLE_CHARS],
+                "text": extract[:MAX_ARTICLE_CHARS],
             }
         )
 
